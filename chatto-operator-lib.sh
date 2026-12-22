@@ -254,8 +254,8 @@ validate_base_deployment_env() {
         "OWNER_LOGIN is reserved by Chatto; choose a different login"
       ;;
   esac
-  [ "${CHATTO_VERSION}" = v0.4.14 ] ||
-    operator_die "CHATTO_VERSION must remain pinned to the qualified v0.4.14 release"
+  [ "${CHATTO_VERSION}" = v0.6.1 ] ||
+    operator_die "CHATTO_VERSION must remain pinned to the qualified v0.6.1 release"
   validate_tailscale_hostname
   validate_lightsail_identifiers
   validate_aws_identifiers
@@ -273,6 +273,18 @@ validate_provisioned_deployment_env() {
   expected_topic="arn:aws:sns:${CHATTO_AWS_REGION}:${CHATTO_AWS_ACCOUNT_ID}:chatto-operations"
   [ "${CHATTO_SNS_TOPIC_ARN}" = "${expected_topic}" ] ||
     operator_die "CHATTO_SNS_TOPIC_ARN must be ${expected_topic}"
+}
+
+# Reject unknown or retired Chatto settings. Chatto itself ignores them at
+# startup, so without this check a renamed setting silently stops applying.
+# systemd-run parses the environment files exactly as chatto.service does.
+check_chatto_config() {
+  systemd-run --quiet --wait --pipe --collect \
+    --uid=chatto --gid=chatto \
+    --property=WorkingDirectory=/var/lib/chatto \
+    --property=EnvironmentFile=/etc/chatto/chatto.env \
+    --property=EnvironmentFile=/etc/chatto/smtp.env \
+    /usr/local/bin/chatto config check --config /etc/chatto/chatto.toml
 }
 
 write_deployment_env() {

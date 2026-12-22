@@ -15,12 +15,12 @@ the $7/1 GB bundle before production if any threshold fails.
 - Releases are statically built for Linux amd64 and arm64 (`CGO_ENABLED=0`), so Debian 13 compatibility is straightforward. [Release configuration](https://github.com/chattocorp/chatto/blob/main/.goreleaser.yml)
 - There is no published 512 MB minimum. The source's larger Kubernetes example requests 128 MiB for Chatto and 256 MiB for separate NATS, while allowing substantially higher limits. The standalone process combines both, so 512 MB is viable but tight and requires swap, conservative features, and monitoring. [Chatto resources](https://github.com/chattocorp/chatto/blob/main/examples/k8s/chatto.yaml), [NATS resources](https://github.com/chattocorp/chatto/blob/main/examples/k8s/nats.yaml)
 - Do not deploy Docker Compose, LiveKit, ffmpeg, or a search provider on this
-  plan. Message search is unavailable in the pinned Chatto release.
+  plan. Message search is off by default and stays off to save memory.
 
 Record all deployment inputs before starting: `CHAT_HOST`,
 `LIGHTSAIL_INSTANCE_NAME`, `LIGHTSAIL_STATIC_IP`,
 `ACME_CONTACT_EMAIL`, `OWNER_LOGIN`, `OWNER_DISPLAY_NAME`,
-`CHATTO_VERSION=v0.4.14`, `CHATTO_AWS_ACCOUNT_ID`, `CHATTO_AWS_REGION`,
+`CHATTO_VERSION=v0.6.1`, `CHATTO_AWS_ACCOUNT_ID`, `CHATTO_AWS_REGION`,
 `CHATTO_S3_BUCKET`, `CHATTO_BACKUP_PREFIX`, `CHATTO_SNS_TOPIC_ARN`, the
 operator alert email address, `CHATTO_SES_DOMAIN`, `CHATTO_SMTP_FROM`, and the
 restricted `chatto-backup` and `chatto-smtp` credentials.
@@ -203,11 +203,11 @@ Install the explicitly pinned release. Do not resolve GitHub's mutable
 `latest` release during deployment:
 
 ```bash
-CHATTO_VERSION=v0.4.14
-test "${CHATTO_VERSION}" = v0.4.14
+CHATTO_VERSION=v0.6.1
+test "${CHATTO_VERSION}" = v0.6.1
 
 CHATTO_ASSET=chatto_Linux_x86_64.tar.gz
-# The checksum asset is version-templated, e.g. chatto_0.4.14_checksums.txt;
+# The checksum asset is version-templated, e.g. chatto_0.6.1_checksums.txt;
 # the tag has a leading "v" that the file name omits.
 CHATTO_CHECKSUMS="chatto_${CHATTO_VERSION#v}_checksums.txt"
 mkdir -p /tmp/chatto-install
@@ -225,8 +225,8 @@ sudo install -o root -g root -m 0755 chatto /usr/local/bin/chatto
 /usr/local/bin/chatto version
 ```
 
-Require `/usr/local/bin/chatto version` to report `chatto version 0.4.14`,
-corresponding to the recorded release tag `CHATTO_VERSION=v0.4.14`. Never pipe
+Require `/usr/local/bin/chatto version` to report `chatto version 0.6.1`,
+corresponding to the recorded release tag `CHATTO_VERSION=v0.6.1`. Never pipe
 an unverified download directly into a privileged shell. An upgrade must set
 and record a new explicit target `CHATTO_VERSION`; it must never switch back to
 a “latest release” lookup.
@@ -277,7 +277,7 @@ port = 587
 tls = "mandatory"
 from = "noreply@jessedc.dev"
 
-[limits]
+[core.accounts]
 max_users = 10
 
 [operator_api]
@@ -294,13 +294,26 @@ Apply the low-resource feature policy:
 [video]
 enabled = false
 
+[asset_processing]
+enabled = false
+
 [livekit]
 enabled = false
 ```
 
-Do not add `[search]` or `[search_provider]`: Chatto v0.4.14 ignores both
-sections. Message search is unavailable in this pinned release without further
-application support; verify the UI does not offer a functioning search path.
+Do not enable `[search]` or `[search_provider]`. Chatto v0.6.1 supports
+built-in search, but it is off by default, and its index needs memory that the
+512 MB instance has not been qualified for.
+
+Disable the first-run setup wizard. Until an account exists, it lets any
+visitor claim the owner role, and this plan creates the owner through the
+operator CLI:
+
+```toml
+[core]
+# Retain the generated secret_key.
+skip_setup_wizard = true
+```
 
 Keep embedded NATS and local attachment storage:
 
@@ -321,9 +334,14 @@ data_dir = "/var/lib/chatto/data"
 storage_backend = "nats"
 max_upload_size = "10 MB"
 # Retain the generated signing_secret.
+```
 
-[core.assets.cache]
-enabled = false
+Check the finished file. Chatto ignores unknown and retired settings at
+startup, so only this command reports them:
+
+```bash
+sudo -u chatto /usr/local/bin/chatto config check \
+  --config /etc/chatto/chatto.toml
 ```
 
 The localhost NATS listener is needed by Chatto's backup command and must never be exposed through the Lightsail firewall.
@@ -411,8 +429,8 @@ sudo -u chatto /usr/local/bin/chatto operator \
   --role owner
 ```
 
-After creating it, log in once and confirm the account actually has owner
-powers (server settings are visible). The operator API passes role names
+After creating it, log in once, activate Shield Mode, and confirm the account
+actually has owner powers (server settings are visible). The operator API passes role names
 through without a client-side allowlist and `owner` is a real server role, but
 the documentation only demonstrates `moderator`, so this command remains the
 deterministic owner-bootstrap path and deserves a one-time check.
@@ -987,24 +1005,26 @@ When a reboot is required:
    `/var/run/reboot-required` is absent and clears
    `/var/lib/chatto/operations/reboot-required.notified`.
 
-Do not auto-update a pre-1.0 Chatto server. For every Chatto upgrade:
+Do not auto-update a pre-1.0 Chatto server. Follow
+[Upgrade Chatto](README.md#upgrade-chatto-unconfirmed) in the README for every
+Chatto upgrade. Its order matters:
 
-1. Read the release notes.
-2. Stop the backup timer for the maintenance window with
-   `sudo systemctl stop chatto-backup.timer`. The backup service declares
+1. Read the release notes, pin an explicit new `CHATTO_VERSION`, and update the
+   settings that the target renamed or removed. Never use a latest-release
+   query.
+2. Rehearse the upgrade on a restored backup away from production.
+3. Download and checksum the exact version, and run `chatto config check` with
+   it, before any downtime.
+4. Take a Lightsail snapshot, stop `chatto-backup.timer`, and require a
+   checksum-verified S3 backup. The backup service declares
    `Requires=chatto.service`, so a timer that fires mid-upgrade would silently
    start a deliberately stopped Chatto.
-3. Start the backup service and require a successful checksum-verified S3
-   upload before continuing.
-4. Set an explicit new target such as `CHATTO_VERSION=v0.x.y`, record it, then
-   download and checksum that exact version. Never use a latest-release query.
-5. Stop Chatto.
-6. Preserve the previous binary as `chatto.previous`.
-7. Atomically install the new binary and start Chatto.
-8. Check readiness, login, logs, memory, and admin diagnostics.
-9. Restore the previous binary if startup or compatibility checks fail.
-10. Restart the backup timer with `sudo systemctl start chatto-backup.timer`
-    and confirm it is scheduled with `systemctl list-timers chatto-backup.timer`.
+5. Stop Chatto and copy its binary, configuration, and data directory aside.
+6. Install the new binary and rerun `install-host.sh install`, which starts
+   Chatto and the backup timer.
+7. Check readiness, login, logs, memory, jobs, and permissions.
+8. If acceptance fails, restore the binary, configuration, and data together.
+   Restoring only the binary is not a supported rollback from 0.5 or later.
 
 ### Restore Testing and Recurring Operations
 
@@ -1263,7 +1283,7 @@ instance:
 1. Interrupt the launch script during an APT operation and require the
    completion marker to be absent. Rerun the same script successfully, reboot,
    and require the marker to exist.
-2. Download the pinned v0.4.14 archive and versioned checksum file, verify it,
+2. Download the pinned v0.6.1 archive and versioned checksum file, verify it,
    and require the installed version to match.
 3. Trigger the timer's service three times with distinct UTC timestamps.
    Require three verified S3 objects and only the newest two verified local
@@ -1286,8 +1306,8 @@ instance:
 Acceptance requires:
 
 - `/var/log/chatto-launch.complete` exists after the bootstrap reboot.
-- `/usr/local/bin/chatto version` reports `chatto version 0.4.14`, corresponding
-  to the recorded pinned release tag `CHATTO_VERSION=v0.4.14`.
+- `/usr/local/bin/chatto version` reports `chatto version 0.6.1`, corresponding
+  to the recorded pinned release tag `CHATTO_VERSION=v0.6.1`.
 - Public `https://CHAT_HOST` has a valid certificate and redirects HTTP to HTTPS.
 - Owner and ordinary password accounts can log in without email.
 - Messages, realtime updates, image uploads, and small file downloads work between two browsers.
@@ -1340,7 +1360,7 @@ availability are explicitly outside this deployment.
   `chatto-tailscale-authkey.env` input.
 - Required deployment inputs are `CHAT_HOST`, `LIGHTSAIL_INSTANCE_NAME`,
   `LIGHTSAIL_STATIC_IP`, `ACME_CONTACT_EMAIL`,
-  `OWNER_LOGIN`, `OWNER_DISPLAY_NAME`, `CHATTO_VERSION=v0.4.14`,
+  `OWNER_LOGIN`, `OWNER_DISPLAY_NAME`, `CHATTO_VERSION=v0.6.1`,
   `CHATTO_AWS_ACCOUNT_ID`, `CHATTO_AWS_REGION`, `CHATTO_S3_BUCKET`,
   `CHATTO_BACKUP_PREFIX`, `CHATTO_SNS_TOPIC_ARN`, the alert email,
   `CHATTO_SES_DOMAIN`, `CHATTO_SMTP_FROM`, and the restricted
@@ -1350,7 +1370,7 @@ availability are explicitly outside this deployment.
   external dependency alongside AWS SNS; administrative SSH depends on the
   Tailscale coordination service, with restricted public TCP 22 re-addable
   through the Lightsail console as break-glass.
-- Chatto remains pinned to v0.4.14 until the manual upgrade procedure records
+- Chatto remains pinned to v0.6.1 until the manual upgrade procedure records
   an explicit replacement version. Reboots and Chatto upgrades remain manual.
 - AWS SNS email remains the operational-alert channel; SES SMTP is used only
   for Chatto transactional email.

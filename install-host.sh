@@ -33,7 +33,7 @@ prepare
 
 install
   Requires the completed prepare phase and reboot. It installs signature-
-  verified AWS CLI v2, checksum-verified Chatto v0.4.14, signature-pinned
+  verified AWS CLI v2, checksum-verified Chatto v0.6.1, signature-pinned
   Tailscale, configuration, systemd units, backup automation, and
   security-update policy.
 
@@ -389,10 +389,14 @@ write_runtime_environment() {
     printf 'CHATTO_SMTP_PORT=587\n'
     printf 'CHATTO_SMTP_TLS=mandatory\n'
     printf 'CHATTO_SMTP_FROM=%s\n' "${CHATTO_SMTP_FROM}"
-    printf 'CHATTO_LIMITS_MAX_USERS=10\n'
+    printf 'CHATTO_CORE_ACCOUNTS_MAX_USERS=10\n'
+    # The first-run wizard lets any visitor claim the owner role until an
+    # account exists. configure_owner creates the owner over the local socket.
+    printf 'CHATTO_CORE_SKIP_SETUP_WIZARD=true\n'
     printf 'CHATTO_OPERATOR_API_ENABLED=true\n'
     printf 'CHATTO_OPERATOR_API_SOCKET_PATH=/run/chatto/operator.sock\n'
     printf 'CHATTO_VIDEO_ENABLED=false\n'
+    printf 'CHATTO_ASSET_PROCESSING_ENABLED=false\n'
     printf 'CHATTO_LIVEKIT_ENABLED=false\n'
     printf 'CHATTO_NATS_REPLICAS=1\n'
     printf 'CHATTO_NATS_EMBEDDED_ENABLED=true\n'
@@ -402,7 +406,6 @@ write_runtime_environment() {
     printf 'CHATTO_NATS_EMBEDDED_DATA_DIR=/var/lib/chatto/data\n'
     printf 'CHATTO_CORE_ASSETS_STORAGE_BACKEND=nats\n'
     printf 'CHATTO_CORE_ASSETS_MAX_UPLOAD_SIZE=10MB\n'
-    printf 'CHATTO_CORE_ASSETS_CACHE_ENABLED=false\n'
   } > "${environment_temp}"
 
   write_deployment_env "${deployment_temp}"
@@ -806,6 +809,7 @@ require_command runuser
 require_command sha256sum
 require_command systemctl
 require_command systemd-analyze
+require_command systemd-run
 require_command unzip
 
 # /var/tmp, not /tmp: Debian 13 mounts /tmp as a tmpfs capped at half of RAM,
@@ -828,6 +832,11 @@ install_repository_artifacts
 configure_smtp_credentials
 configure_runtime_credentials
 configure_backup_passphrase
+
+operator_log "Checking the Chatto configuration for unknown or retired settings"
+check_chatto_config ||
+  operator_die \
+    "Chatto rejected its configuration; remove the reported settings from /etc/chatto/chatto.toml and rerun the install phase"
 
 operator_log "Validating installed systemd units"
 systemd-analyze verify \

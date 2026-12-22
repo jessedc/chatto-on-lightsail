@@ -68,7 +68,7 @@ validate_provisioned_deployment_env
 
 for command_name in \
   apt-config awk basename curl df grep journalctl jq ps runuser sha256sum \
-  ss stat systemctl systemd-analyze tailscale; do
+  ss stat systemctl systemd-analyze systemd-run tailscale; do
   require_command "${command_name}"
 done
 
@@ -119,6 +119,9 @@ require_file_state /etc/chatto/owner-created 'root:root 600'
 grep -Fqx 'CHATTO_AUTH_DIRECT_REGISTRATION=false' \
   /etc/chatto/chatto.env ||
   operator_die "direct registration must remain disabled"
+grep -Fqx 'CHATTO_CORE_SKIP_SETUP_WIZARD=true' \
+  /etc/chatto/chatto.env ||
+  operator_die "the first-run setup wizard must remain disabled"
 grep -Fqx 'CHATTO_SMTP_ENABLED=true' /etc/chatto/chatto.env ||
   operator_die "SMTP is not enabled"
 grep -Fqx \
@@ -138,6 +141,10 @@ grep -Eq '^CHATTO_SMTP_USERNAME=A[A-Z0-9]{19}$' \
 grep -Eq '^CHATTO_SMTP_PASSWORD=[A-Za-z0-9+/]{44}$' \
   /etc/chatto/smtp.env ||
   operator_die "installed SMTP password has an unexpected format"
+
+operator_log "Checking the Chatto configuration for unknown or retired settings"
+check_chatto_config ||
+  operator_die "Chatto reported unknown or retired settings"
 
 operator_log "Checking systemd units and timers"
 systemd-analyze verify \

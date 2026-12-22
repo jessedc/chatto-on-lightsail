@@ -28,7 +28,7 @@ LIGHTSAIL_STATIC_IP=203.0.113.10
 ACME_CONTACT_EMAIL=operator@example.com
 OWNER_LOGIN=chatadmin
 OWNER_DISPLAY_NAME=Chatto Owner
-CHATTO_VERSION=v0.4.14
+CHATTO_VERSION=v0.6.1
 CHATTO_AWS_ACCOUNT_ID=
 CHATTO_AWS_REGION=us-west-2
 CHATTO_S3_BUCKET=chatto-test-example-bucket
@@ -179,15 +179,17 @@ grep -Fq \
   fail "pending SES run did not preserve the provisioned deployment record"
 
 sandbox_output="${TEST_TEMP_DIR}/sandbox-provisioned.env"
-if MOCK_ACCESS_KEY_EXISTS=1 \
+sandbox_log="${TEST_TEMP_DIR}/sandbox.log"
+MOCK_ACCESS_KEY_EXISTS=1 \
   MOCK_SMTP_ACCESS_KEY_EXISTS=1 \
   MOCK_SES_SANDBOX=1 \
   AWS_BIN="${REPOSITORY_DIR}/tests/mock-aws.sh" \
   "${REPOSITORY_DIR}/provision-aws.sh" \
   --env "${INPUT_ENV}" \
-  --output "${sandbox_output}" >/dev/null 2>&1; then
-  fail "SES sandbox account was accepted for production deployment"
-fi
+  --output "${sandbox_output}" >"${sandbox_log}" 2>&1 ||
+  fail "an SES sandbox account blocked provisioning instead of warning"
+grep -Fq 'SES production sending is not enabled' "${sandbox_log}" ||
+  fail "the SES sandbox run did not warn about missing production access"
 [ -s "${sandbox_output}" ] ||
   fail "SES sandbox run did not preserve the provisioned deployment record"
 
