@@ -3,7 +3,7 @@
 [Chatto](https://docs.chatto.run) is a self-hosted community chat server that
 runs as a single Go binary with embedded NATS/JetStream. This repository
 deploys a private, low-resource Chatto instance — pinned to the qualified
-`v0.4.14` release — onto a Debian 13 AWS Lightsail VM, with S3 backups, SNS
+`v0.6.1` release — onto a Debian 13 AWS Lightsail VM, with S3 backups, SNS
 alerts, SES transactional email, and administrative SSH over Tailscale.
 
 The primary audience is the human operator responsible for the AWS account,
@@ -472,14 +472,16 @@ sudo ./install-host.sh install \
 The install phase:
 
 - Signature-verifies and installs official AWS CLI v2.
-- Checksum-verifies and installs Chatto `v0.4.14`.
+- Checksum-verifies and installs Chatto `v0.6.1`.
 - Installs fingerprint-pinned Tailscale from the official Debian repository
   and enrolls the host in the tailnet, deliberately without Tailscale SSH:
   host `sshd` and the Lightsail keypair stay the only SSH path.
 - Generates Chatto's secret-bearing configuration without overwriting it on a
   rerun.
 - Installs the low-memory, private-community policy through
-  `/etc/chatto/chatto.env`.
+  `/etc/chatto/chatto.env`, with the browser setup wizard disabled so no
+  visitor can claim the owner role before the owner account exists.
+- Stops if `chatto config check` finds an unknown or retired setting.
 - Installs the SES SMTP credential in `/etc/chatto/smtp.env` with mode `0600`
   and configures mandatory STARTTLS to the regional SES endpoint.
 - Installs and starts the hardened service, backups, alerts, reboot check, and
@@ -703,7 +705,7 @@ rollback.
   unchanged; it stops only when an access key exists without its captured
   file, because AWS cannot recover the secret.
 - Neither installer upgrades or downgrades an existing different Chatto
-  version. Use the runbook's verified backup and manual upgrade procedure.
+  version. Follow [Upgrade Chatto](#upgrade-chatto).
 - A true recovery also needs the password-manager copies of
   `/etc/chatto/chatto.toml`, `/etc/chatto/chatto.env`,
   `/etc/chatto/smtp.env`, and the backup passphrase.
@@ -757,89 +759,242 @@ If the create command fails with `dial unix ... no such file or directory`,
 the server is not running; check `systemctl status chatto`. The socket exists
 only while the service is up.
 
-### Upgrade Chatto (unconfirmed)
+### Upgrade Chatto
 
-> **Status: unconfirmed.** The step list comes from the runbook's
-> "Security Updates and Manual Upgrades" section in `chatto-lightsail-plan.md`;
-> the concrete commands below mirror `install-host.sh`'s checksum-verified
-> install but have not been exercised end to end. Validate this procedure
-> during the next real upgrade, fix what differs, and remove this notice.
+> **Status: used for the v0.4.14 to v0.6.1 production upgrade on 2026-12-22
+> (US Pacific).** Downtime was about 8 seconds with 35 MB of data.
+>
+> - **The capacity gate was not run.** The operator chose to skip it, so
+>   v0.6.1 is not qualified under load on the 512 MB bundle. Idle memory was
+>   about 80 MB. Run `sudo ./verify-deployment.sh --capacity` before relying on
+>   it under heavier use, or if memory or swap use grows.
+> - **The rollback in step 8 was not exercised on the host.** Restoring the old
+>   data with the old binary was rehearsed only on a workstation.
 
-Neither installer upgrades an existing different Chatto version, and the
+`install-host.sh` never replaces an existing different Chatto binary, and the
 operator library refuses any `CHATTO_VERSION` other than the qualified
 release. Upgrading therefore has a repository half and a host half.
 
-**In this repository**, read the release notes for every release between the
-current pin and the target — pre-1.0 Chatto makes no compatibility promises —
-then move the pin to the new explicit target in all five places (never a
-latest-release lookup):
+> **An older binary alone is not a rollback.** Once 0.5 or later has accepted
+> traffic, returning to 0.4 is supported only with the pre-upgrade data.
+> Everything written after the upgrade is lost. Keep the binary,
+> configuration, and data from the same moment together.
 
-- `chatto-operator-lib.sh` — the `CHATTO_VERSION must remain pinned`
-  enforcement check
-- `chatto-deploy.env` and `chatto-provisioned.env` — the recorded target
-- `chatto-deploy.env.example` and `tests/operator-workflow-test.sh` — keep
-  documentation and tests consistent
+#### 1. Update this repository
 
-**On the Lightsail host**, run the maintenance window. Stop the backup timer
-first: `chatto-backup.service` declares `Requires=chatto.service`, so a timer
-firing mid-upgrade would silently restart a deliberately stopped Chatto.
+Read the release notes for every release between the current pin and the
+target: pre-1.0 Chatto makes no compatibility promises. Then move the pin to
+the new explicit target (never a latest-release lookup):
 
-```bash
-sudo systemctl stop chatto-backup.timer
-sudo systemctl start chatto-backup.service
-systemctl status chatto-backup.service
-```
+- `chatto-operator-lib.sh`: the `CHATTO_VERSION must remain pinned` check
+- `chatto-deploy.env` and `chatto-provisioned.env`: the recorded target
+- `chatto-deploy.env.example`, `tests/operator-workflow-test.sh`, this README,
+  and `chatto-lightsail-plan.md`: keep documentation and tests consistent
 
-Require the backup to report a successful checksum-verified S3 upload before
-continuing. Then download and checksum-verify the exact target version
-(substitute `arm64` for `x86_64` if `uname -m` reports `aarch64`):
+Update the settings written by `install-host.sh` for anything the target
+renamed or removed, then rerun the [repository preflight](#repository-preflight).
 
-```bash
-CHATTO_VERSION=v0.x.y
-cd "$(mktemp -d /var/tmp/chatto-upgrade.XXXXXX)"
-curl -fsSLO "https://github.com/chattocorp/chatto/releases/download/${CHATTO_VERSION}/chatto_Linux_x86_64.tar.gz"
-curl -fsSLO "https://github.com/chattocorp/chatto/releases/download/${CHATTO_VERSION}/chatto_${CHATTO_VERSION#v}_checksums.txt"
-grep "  chatto_Linux_x86_64.tar.gz\$" \
-  "chatto_${CHATTO_VERSION#v}_checksums.txt" | sha256sum --check -
-tar -xzf chatto_Linux_x86_64.tar.gz
-```
+#### 2. Rehearse with real data
 
-Swap the binary, preserving the old one for rollback:
+Restore the newest S3 backup on a disposable machine with the target version,
+SMTP disabled, and no public hostname. Confirm owner login, old messages,
+attachments, and roles before scheduling downtime.
+
+#### 3. Transfer the installer
+
+**On the workstation**, no credential files are needed because the host keeps
+its installed copies:
 
 ```bash
-sudo systemctl stop chatto
-sudo cp -a /usr/local/bin/chatto /usr/local/bin/chatto.previous
-sudo install -o root -g root -m 0755 chatto /usr/local/bin/chatto
-sudo systemctl start chatto
+(
+  set -euo pipefail
+  tar -czf /tmp/chatto-host-installer.tgz -T host-installer-files.txt
+  scp /tmp/chatto-host-installer.tgz chatto-provisioned.env chatto:
+  ssh chatto
+)
 ```
 
-Check readiness, login, logs, and memory:
+**On the Lightsail host**, unpack into a new directory. The previous one still
+holds the scripts that match the old version, which a rollback needs:
 
 ```bash
-/usr/local/bin/chatto version
-systemctl status chatto
-journalctl -u chatto -e
+mkdir chatto-upgrade
+tar -xzf chatto-host-installer.tgz -C chatto-upgrade
+mv chatto-provisioned.env chatto-upgrade/
+cd chatto-upgrade
 ```
 
-If startup or compatibility checks fail, roll back and investigate before
-retrying:
+#### 4. Stage and check before downtime
+
+Run the remaining host steps in one root shell so the variables persist and a
+failed command stops the sequence. `set -e` closes that shell on the first
+error; fix the cause before continuing, and set the variables again in the new
+shell.
 
 ```bash
-sudo systemctl stop chatto
-sudo install -o root -g root -m 0755 \
-  /usr/local/bin/chatto.previous /usr/local/bin/chatto
-sudo systemctl start chatto
+sudo bash
 ```
-
-Finally, restart the backup timer, confirm it is scheduled, and rerun the
-deployment verification (which asserts the installed binary matches the
-updated `CHATTO_VERSION` pin):
 
 ```bash
-sudo systemctl start chatto-backup.timer
-systemctl list-timers chatto-backup.timer
-sudo ./verify-deployment.sh
+set -euo pipefail
+OLD_VERSION=v0.4.14
+NEW_VERSION=v0.6.1
+STAGE=/var/tmp/chatto-upgrade-${NEW_VERSION}
+ROLLBACK=/var/lib/chatto-rollback-${OLD_VERSION}
+ASSET=chatto_Linux_x86_64.tar.gz   # chatto_Linux_arm64.tar.gz on aarch64
 ```
+
+Download and checksum-verify the exact target version:
+
+```bash
+install -d -o root -g root -m 0755 "${STAGE}"
+RELEASE=https://github.com/chattocorp/chatto/releases/download/${NEW_VERSION}
+CHECKSUMS=chatto_${NEW_VERSION#v}_checksums.txt
+curl -fsSLo "${STAGE}/${ASSET}" "${RELEASE}/${ASSET}"
+curl -fsSLo "${STAGE}/${CHECKSUMS}" "${RELEASE}/${CHECKSUMS}"
+(cd "${STAGE}" && grep "  ${ASSET}\$" "${CHECKSUMS}" | sha256sum --check -)
+tar -xzf "${STAGE}/${ASSET}" -C "${STAGE}" chatto
+chown root:root "${STAGE}/chatto"
+chmod 0755 "${STAGE}/chatto"
+"${STAGE}/chatto" version
+```
+
+Prepare a candidate `chatto.toml` without the settings that 0.5 removed, and
+check it with the new binary. The live file is not touched:
+
+```bash
+awk '
+  /^\[/ { skip = ($0 ~ /^\[core\.assets\.cache\]/) }
+  !skip && !/^oauth_redirect_origins[[:space:]]*=/
+' /etc/chatto/chatto.toml |
+  install -o chatto -g chatto -m 0600 /dev/stdin "${STAGE}/chatto.toml"
+diff /etc/chatto/chatto.toml "${STAGE}/chatto.toml" | grep '^[<>] [^#]' || true
+runuser -u chatto -- "${STAGE}/chatto" config check \
+  --config "${STAGE}/chatto.toml"
+```
+
+The diff must show only `oauth_redirect_origins` and the
+`[core.assets.cache]` section. If the check reports another setting, fix the
+candidate file before continuing. Finally, confirm that a second copy of the
+data fits and that no reboot is pending, because the installer refuses to run
+with one:
+
+```bash
+du -sh /var/lib/chatto/data
+df -h /var/lib
+test ! -e /var/run/reboot-required
+```
+
+#### 5. Back up
+
+**On the workstation**, take a whole-instance snapshot and wait for its state
+to become `available`. This took more than 10 minutes for v0.6.1; Chatto stays
+online meanwhile:
+
+```bash
+aws lightsail create-instance-snapshot \
+  --region "$(./deployment-value.sh CHATTO_AWS_REGION)" \
+  --instance-name "$(./deployment-value.sh LIGHTSAIL_INSTANCE_NAME)" \
+  --instance-snapshot-name chatto-before-v0-6-1
+aws lightsail get-instance-snapshot \
+  --region "$(./deployment-value.sh CHATTO_AWS_REGION)" \
+  --instance-snapshot-name chatto-before-v0-6-1 \
+  --query instanceSnapshot.state --output text
+```
+
+**On the Lightsail host**, in the root shell, stop the backup timer first:
+`chatto-backup.service` declares `Requires=chatto.service`, so a timer firing
+mid-upgrade would silently restart a deliberately stopped Chatto. Then run one
+verified backup:
+
+```bash
+systemctl stop chatto-backup.timer
+systemctl start chatto-backup.service
+journalctl -u chatto-backup.service -n 5 --no-pager
+```
+
+Require a `Verified s3://...` line and record that object key. S3 expires
+backups after 14 days, so download the object if it must outlive that.
+
+#### 6. Upgrade
+
+Downtime starts here. Copy the stopped server's binary, configuration, and
+data aside, then switch versions:
+
+```bash
+systemctl stop chatto.service
+install -d -o root -g root -m 0700 "${ROLLBACK}"
+cp -a /usr/local/bin/chatto /etc/chatto/chatto.toml \
+  /etc/chatto/chatto.env /etc/chatto/deployment.env "${ROLLBACK}/"
+cp -a /var/lib/chatto/data "${ROLLBACK}/data"
+
+install -o root -g root -m 0755 "${STAGE}/chatto" /usr/local/bin/chatto
+install -o chatto -g chatto -m 0600 \
+  "${STAGE}/chatto.toml" /etc/chatto/chatto.toml
+./install-host.sh install --env chatto-provisioned.env
+```
+
+The installer sees the matching binary, rewrites `/etc/chatto/chatto.env` and
+`/etc/chatto/deployment.env`, checks the configuration, starts Chatto, and
+restarts the backup timer. It keeps the installed credentials, owner, and
+Tailscale enrollment.
+
+#### 7. Accept
+
+```bash
+journalctl -u chatto -n 100 --no-pager
+./verify-deployment.sh --run-backup
+./verify-deployment.sh --capacity
+```
+
+Start the two-browser workload before the capacity gate. The first 0.6.1
+start should log `Applied 0.5 RBAC upgrade grants` once. Then check in the
+browser:
+
+- Everyone signs in again: 0.4 browser sessions do not carry over.
+- Old messages, attachments, and new uploads work.
+- A password-reset email arrives. The account needs a verified email address
+  first.
+- The owner can activate Shield Mode. Administrative permissions now stay off
+  until activated, for 15 minutes at a time.
+- **Server administration → Jobs** shows no failed jobs.
+- Permissions match expectations, following the
+  [0.5 permission checklist](https://docs.chatto.run/releases/0-5-0/#review-your-permissions-before-you-upgrade):
+  posting in `announcements`, delegated room managers, invitations, bots, and
+  any `everyone` denies.
+
+Decide whether to keep the upgrade before announcing that the server is back.
+
+#### 8. Roll back if acceptance fails
+
+This discards everything written since step 6. In the root shell, with the
+step 4 variables set:
+
+```bash
+test -d "${ROLLBACK}/data"
+systemctl stop chatto-backup.timer
+systemctl stop chatto.service
+mv /var/lib/chatto/data "/var/lib/chatto/data.failed-${NEW_VERSION}"
+cp -a "${ROLLBACK}/data" /var/lib/chatto/data
+install -o root -g root -m 0755 "${ROLLBACK}/chatto" /usr/local/bin/chatto
+cp -a "${ROLLBACK}/chatto.toml" "${ROLLBACK}/chatto.env" \
+  "${ROLLBACK}/deployment.env" /etc/chatto/
+systemctl reset-failed chatto.service
+systemctl start chatto.service
+systemctl start chatto-backup.timer
+```
+
+Verify with the previous `~/chatto-on-lightsail/verify-deployment.sh
+--run-backup`; the new copy accepts only the new version. Its fresh backup also
+makes the newest S3 object match the running version again.
+
+#### 9. Clean up
+
+After about a week without problems, and after reading the paths back, remove
+the staging and rollback directories and the snapshot. The rollback directory
+holds secrets and message data. Take a fresh recovery archive as in
+[section 4](#4-preserve-recovery-material-and-remove-temporary-secrets),
+because `chatto.toml` and `chatto.env` changed.
 
 ## License
 
