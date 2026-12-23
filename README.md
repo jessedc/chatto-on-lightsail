@@ -995,3 +995,7 @@ the staging and rollback directories and the snapshot. The rollback directory
 holds secrets and message data. Take a fresh recovery archive as in
 [section 4](#4-preserve-recovery-material-and-remove-temporary-secrets),
 because `chatto.toml` and `chatto.env` changed.
+
+## License
+
+Released under the [MIT License](LICENSE).

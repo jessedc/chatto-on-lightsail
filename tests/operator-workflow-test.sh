@@ -186,10 +186,13 @@ MOCK_ACCESS_KEY_EXISTS=1 \
   AWS_BIN="${REPOSITORY_DIR}/tests/mock-aws.sh" \
   "${REPOSITORY_DIR}/provision-aws.sh" \
   --env "${INPUT_ENV}" \
-  --output "${sandbox_output}" >"${sandbox_log}" 2>&1 ||
-  fail "an SES sandbox account blocked provisioning instead of warning"
-grep -Fq 'SES production sending is not enabled' "${sandbox_log}" ||
-  fail "the SES sandbox run did not warn about missing production access"
+  --output "${sandbox_output}" \
+  >"${sandbox_log}" 2>&1 ||
+  fail "SES sandbox account was rejected instead of being accepted with a warning"
+grep -Fq \
+  'SES production sending is not enabled in us-west-2' \
+  "${sandbox_log}" ||
+  fail "SES sandbox run did not warn about sandbox delivery limits"
 [ -s "${sandbox_output}" ] ||
   fail "SES sandbox run did not preserve the provisioned deployment record"
 
