@@ -705,7 +705,7 @@ rollback.
   unchanged; it stops only when an access key exists without its captured
   file, because AWS cannot recover the secret.
 - Neither installer upgrades or downgrades an existing different Chatto
-  version. Follow [Upgrade Chatto](#upgrade-chatto-unconfirmed).
+  version. Follow [Upgrade Chatto](#upgrade-chatto).
 - A true recovery also needs the password-manager copies of
   `/etc/chatto/chatto.toml`, `/etc/chatto/chatto.env`,
   `/etc/chatto/smtp.env`, and the backup passphrase.
@@ -759,13 +759,17 @@ If the create command fails with `dial unix ... no such file or directory`,
 the server is not running; check `systemctl status chatto`. The socket exists
 only while the service is up.
 
-### Upgrade Chatto (unconfirmed)
+### Upgrade Chatto
 
-> **Status: unconfirmed on the Lightsail host.** The v0.4.14 to v0.6.1 data
-> upgrade, restore, and rollback were rehearsed on a workstation with
-> throwaway data. The host commands below have not been run end to end.
-> Validate them during the v0.6.1 upgrade, fix what differs, and remove this
-> notice.
+> **Status: used for the v0.4.14 to v0.6.1 production upgrade on 2026-12-22
+> (US Pacific).** Downtime was about 8 seconds with 35 MB of data.
+>
+> - **The capacity gate was not run.** The operator chose to skip it, so
+>   v0.6.1 is not qualified under load on the 512 MB bundle. Idle memory was
+>   about 80 MB. Run `sudo ./verify-deployment.sh --capacity` before relying on
+>   it under heavier use, or if memory or swap use grows.
+> - **The rollback in step 8 was not exercised on the host.** Restoring the old
+>   data with the old binary was rehearsed only on a workstation.
 
 `install-host.sh` never replaces an existing different Chatto binary, and the
 operator library refuses any `CHATTO_VERSION` other than the qualified
@@ -884,7 +888,8 @@ test ! -e /var/run/reboot-required
 #### 5. Back up
 
 **On the workstation**, take a whole-instance snapshot and wait for its state
-to become `available`:
+to become `available`. This took more than 10 minutes for v0.6.1; Chatto stays
+online meanwhile:
 
 ```bash
 aws lightsail create-instance-snapshot \
@@ -948,7 +953,8 @@ browser:
 
 - Everyone signs in again: 0.4 browser sessions do not carry over.
 - Old messages, attachments, and new uploads work.
-- A password-reset email arrives.
+- A password-reset email arrives. The account needs a verified email address
+  first.
 - The owner can activate Shield Mode. Administrative permissions now stay off
   until activated, for 15 minutes at a time.
 - **Server administration → Jobs** shows no failed jobs.

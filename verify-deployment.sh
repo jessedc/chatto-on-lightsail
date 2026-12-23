@@ -347,6 +347,9 @@ tailscale_listeners=$(ss -H -ltnp | awk '/"tailscaled"/ {print $4}')
 while IFS= read -r tailscale_listener; do
   [ -n "${tailscale_listener}" ] || continue
   listener_address=${tailscale_listener%:*}
+  # ss appends the interface to a device-bound socket, e.g. 100.x.y.z%tailscale0
+  # or [fd7a::1]%tailscale0.
+  listener_address=${listener_address%\%tailscale0}
   listener_address=${listener_address#[}
   listener_address=${listener_address%]}
   jq -e --arg address "${listener_address}" \

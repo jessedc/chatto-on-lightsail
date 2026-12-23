@@ -1006,7 +1006,7 @@ When a reboot is required:
    `/var/lib/chatto/operations/reboot-required.notified`.
 
 Do not auto-update a pre-1.0 Chatto server. Follow
-[Upgrade Chatto](README.md#upgrade-chatto-unconfirmed) in the README for every
+[Upgrade Chatto](README.md#upgrade-chatto) in the README for every
 Chatto upgrade. Its order matters:
 
 1. Read the release notes, pin an explicit new `CHATTO_VERSION`, and update the
@@ -1338,7 +1338,8 @@ Acceptance requires:
   recovery instance both deliver email alerts.
 - Unattended upgrades select only Debian security-origin packages and never
   reboot automatically.
-- The complete capacity gate above passes.
+- The complete capacity gate above passes. It was skipped for the v0.6.1
+  production upgrade, so this item is still open for that version.
 
 If attachment growth threatens the 20 GB disk, move attachments to S3 or
 upgrade storage. Calls, video transcoding, higher concurrency, and high
